@@ -29,6 +29,8 @@ services:
       STORE_MODEL_IN_DB: "False"
     ports:
       - "4000:4000"
+    volumes:
+      - ./gateway/config.yaml:/app/config.yaml:ro
     depends_on:
       db:
         condition: service_healthy
