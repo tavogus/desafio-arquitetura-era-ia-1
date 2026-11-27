@@ -1,9 +1,45 @@
 services:
   provider-fake:
     build: ./provider-fake
-    env_file: .env
+    environment:
+      FAKE_OPENAI_KEY: ${FAKE_OPENAI_KEY}
+      FAKE_ANTHROPIC_KEY: ${FAKE_ANTHROPIC_KEY}
     ports:
       - "8090:8090"
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: litellm
+      POSTGRES_DB: litellm
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - gateway-db:/var/lib/postgresql/data
+
+  gateway:
+    build: ./gateway
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://litellm:litellm@db:5432/litellm
+      STORE_MODEL_IN_DB: "False"
+    ports:
+      - "4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+      provider-fake:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness'); open('/tmp/gateway-ready')"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
 
   edge:
     image: nginx:1.27-alpine
@@ -17,7 +53,11 @@ services:
 
   app:
     build: ./app
-    env_file: .env
+    environment:
+      GATEWAY_BASE_URL: http://gateway:4000/v1
+      GATEWAY_API_KEY: ${GATEWAY_APP_KEY}
+      GATEWAY_TIMEOUT: "40"
+      TICKETS_FILE: /data/tickets.jsonl
     volumes:
       - ./data:/data:ro
     healthcheck:
@@ -26,5 +66,8 @@ services:
       timeout: 3s
       retries: 20
     depends_on:
-      provider-fake:
+      gateway:
         condition: service_healthy
+
+volumes:
+  gateway-db:
